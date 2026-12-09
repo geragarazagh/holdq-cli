@@ -31,13 +31,39 @@ private var hqVersion: String { hqAppBundle.object(forInfoDictionaryKey: "CFBund
 let hqUpdateRequest = Notification.Name("com.geragaraza.holdq.cli.update")
 let hqUpdateReply = Notification.Name("com.geragaraza.holdq.cli.update.reply")
 
-// Open at Login is a launchd agent (Contents/Library/LaunchAgents in the bundle) that passes --login. The agent's copy
-// only starts the app through `open` and exits, because launchd kills what it started when the agent is unregistered,
-// and `login off` would take the running app down with it (the windowed HoldQ's way, dev notes «Open at Login»).
-func startInBackgroundIfAtLogin() {
-    guard CommandLine.arguments.contains("--login") else { return }
-    if !hqRunning() { hqOpen() }
-    exit(0)
+// Open at Login is a launchd agent (Contents/Library/LaunchAgents/<id>.login.plist in the bundle) that runs this binary
+// with --background and KeepAlive {Crashed = true}, Apple's standard way to keep a background app alive: launchd starts it
+// again within seconds after a crash (SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGTRAP), and only then; a clean quit (`stop`,
+// Sparkle's install), a Force Quit (SIGKILL) and a logout's SIGTERM leave it down (measured 2026-12-09).
+// launchd watches only what it started itself, so while the job is registered the running copy must be the job's own:
+// - a copy started any other way (`open`, a double-click, Sparkle's relaunch after an update) asks launchd to start the
+//   job and exits; `launchctl kickstart` without -k does nothing when the job already runs, so there is one copy either way;
+// - the job's copy quits any other copy still running (an unwatched one started before `login on`).
+private var hqJobLabel: String { "\(hqID).login" }
+private var hqIsJob: Bool { ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == hqJobLabel }
+
+// Asks launchd to start the login job; false when the job is not loaded (Open at Login off, waiting for approval, or
+// launchd refused it), and the caller then runs or starts an unwatched copy, as with Open at Login off.
+private func hqKickstart() -> Bool {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+    p.arguments = ["kickstart", "gui/\(getuid())/\(hqJobLabel)"]
+    p.standardOutput = FileHandle.nullDevice
+    p.standardError = FileHandle.nullDevice
+    do { try p.run() } catch { return false }
+    p.waitUntilExit()
+    return p.terminationStatus == 0
+}
+
+// Called when the binary runs as the app (no command): settles which copy runs, as above.
+@MainActor func joinLoginJob() {
+    if hqIsJob {
+        let others = hqOthers()
+        others.forEach { $0.terminate() }
+        if !hqWait(5, { others.allSatisfy(\.isTerminated) }) { others.forEach { $0.forceTerminate() } }
+    } else if hqLogin.status == .enabled, hqKickstart() {
+        exit(0)
+    }
 }
 
 private func holdqAnswersForItself() -> Bool {
@@ -132,9 +158,26 @@ private var hqLogin: SMAppService { SMAppService.agent(plistName: "\(hqID).login
                 if hqLogin.status == .requiresApproval {
                     hqFail("Open at Login waits for approval: System Settings > General > Login Items & Extensions, turn HoldQ on.")
                 }
+                // The job starts its own copy at once (RunAtLoad). A copy already running is quit first so the two never
+                // overlap: after an overlap LaunchServices answered every later `open` of HoldQ with error -600
+                // (measured 2026-12-09). Already on: nothing is quit, the job's copy is the running one.
+                if hqLogin.status != .enabled && hqRunning() {
+                    hqOthers().forEach { $0.terminate() }
+                    guard hqWait(10, { !hqRunning() }) else { hqFail("HoldQ did not quit; Open at Login left off.") }
+                }
                 try hqLogin.register()
             } else if hqLogin.status != .notRegistered {
+                // Removing the job makes launchd kill the copy it runs at once, by signal, with no quit path (measured
+                // 2026-12-09). Open at Login off asks for no quit (the window's switch never quit HoldQ), so a running
+                // copy is quit cleanly first, as `stop` does, and started again after, unwatched as any start with
+                // Open at Login off.
+                let wasRunning = hqRunning()
+                if wasRunning {
+                    hqOthers().forEach { $0.terminate() }
+                    guard hqWait(10, { !hqRunning() }) else { hqFail("HoldQ did not quit; Open at Login left on.") }
+                }
                 try hqLogin.unregister()
+                if wasRunning { hqOpen() }
             }
         } catch {
             hqFail("Open at Login could not be turned \(on ? "on" : "off"): \(error.localizedDescription)")
@@ -144,7 +187,7 @@ private var hqLogin: SMAppService { SMAppService.agent(plistName: "\(hqID).login
         print("openAtLogin: \(on ? "yes" : "no")"); exit(0)
     case "start":
         guard tail.isEmpty else { hqFail(usage) }
-        if !hqRunning() { hqOpen() }
+        if !hqRunning() && !(hqLogin.status == .enabled && hqKickstart()) { hqOpen() }
         guard hqWait(10, hqRunning) else { hqFail("HoldQ did not start.") }
         print("running: yes"); exit(0)
     case "stop":

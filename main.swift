@@ -286,10 +286,9 @@ private var onKey: ((Bool) -> Void)?
     }
 }
 
-startInBackgroundIfAtLogin()
-
 let args = CommandLine.arguments
 _ = MainActor.assumeIsolated { runHoldQCLI(args) }
+MainActor.assumeIsolated { joinLoginJob() }
 
 MainActor.assumeIsolated {
     let app = NSApplication.shared

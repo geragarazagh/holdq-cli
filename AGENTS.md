@@ -5,7 +5,7 @@ HoldQ with no window: `⌘Q` quits only when held 1.0 s, zero permissions, plain
 ## Architecture
 
 - `main.swift` — `holdTime` (1.0 s), layout-aware `quitKeyCode()`, Carbon `RegisterEventHotKey`, 120 Hz HUD ring (`HUD`), `NSRunningApplication.terminate()`. No window: a hot key failure goes to stderr.
-- `cli.swift` — `holdq-cli` (`status [--json]`, `login on|off`, `start`, `stop`, `update`, `--keycode`, `--version`, `--help`); the `--login` launch-agent trampoline (`open -g` and exit).
+- `cli.swift` — `holdq-cli` (`status [--json]`, `login on|off`, `start`, `stop`, `update`, `--keycode`, `--version`, `--help`); Open at Login as a launchd job that runs the app with `KeepAlive {Crashed}` (restarted after a crash, not after a clean quit) and `joinLoginJob()`, which keeps the running copy the job's own (any other launch kickstarts the job and exits).
 - `updates.swift` — Sparkle 2.10.1 with a user driver that shows nothing: automatic download, installed at once through `updater(_:willInstallUpdateOnQuit:immediateInstallationBlock:)`; `holdq-cli update` asks the running app over a distributed notification and prints its replies.
 
 ## Build
@@ -14,6 +14,8 @@ HoldQ with no window: `⌘Q` quits only when held 1.0 s, zero permissions, plain
 - Release: `~/.local/share/signing/release .` (Developer ID, notarised DMG, `appcast.xml` for `releases/latest/download/appcast.xml` of this repo).
 
 ## Invariants
+
+- **One watched copy**: while Open at Login is on, the running HoldQ is the launchd job's (`XPC_SERVICE_NAME` = `<id>.login`); `start` kickstarts the job, `login on`/`off` quit the running copy cleanly before registering or unregistering (unregistering kills the job's copy by signal), `stop` is a clean quit that launchd does not undo.
 
 - **Zero permissions**: Carbon `RegisterEventHotKey`, never a `CGEventTap`.
 - **No window, ever**: no NSWindow/NSAlert code; with no command it just runs in the background; unknown `--flags` exit 1.
