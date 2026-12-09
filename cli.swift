@@ -36,8 +36,10 @@ let hqUpdateReply = Notification.Name("com.geragaraza.holdq.cli.update.reply")
 // again within seconds after a crash (SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGTRAP), and only then; a clean quit (`stop`,
 // Sparkle's install), a Force Quit (SIGKILL) and a logout's SIGTERM leave it down (measured 2026-12-09).
 // launchd watches only what it started itself, so while the job is registered the running copy must be the job's own:
-// - a copy started any other way (`open`, a double-click, Sparkle's relaunch after an update) asks launchd to start the
-//   job and exits; `launchctl kickstart` without -k does nothing when the job already runs, so there is one copy either way;
+// - a copy started any other way (`open`, a double-click, Sparkle's relaunch after an update) exits and has launchd start
+//   the job once it is gone; `launchctl kickstart` without -k does nothing when the job already runs, so there is one copy
+//   either way. Not while it still runs: a job copy started beside a LaunchServices copy never gets Apple events
+//   (measured 2026-12-09: terminate() false, a quit event -600, so `stop` and `login off` could not quit it cleanly);
 // - the job's copy quits any other copy still running (an unwatched one started before `login on`).
 private var hqJobLabel: String { "\(hqID).login" }
 private var hqIsJob: Bool { ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == hqJobLabel }
@@ -55,13 +57,35 @@ private func hqKickstart() -> Bool {
     return p.terminationStatus == 0
 }
 
+// The same, for a copy that is not the job's: a small shell waits for this process to end, then kickstarts the job, so
+// the two copies never overlap (see above). False when the job is not loaded.
+private func hqKickstartAfterExit() -> Bool {
+    let target = "gui/\(getuid())/\(hqJobLabel)"
+    let probe = Process()
+    probe.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+    probe.arguments = ["print", target]
+    probe.standardOutput = FileHandle.nullDevice
+    probe.standardError = FileHandle.nullDevice
+    do { try probe.run() } catch { return false }
+    probe.waitUntilExit()
+    guard probe.terminationStatus == 0 else { return false }
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/sh")
+    p.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.1; done; exec /bin/launchctl kickstart \"$2\"",
+                   "sh", String(getpid()), target]
+    p.standardOutput = FileHandle.nullDevice
+    p.standardError = FileHandle.nullDevice
+    do { try p.run() } catch { return false }
+    return true
+}
+
 // Called when the binary runs as the app (no command): settles which copy runs, as above.
 @MainActor func joinLoginJob() {
     if hqIsJob {
         let others = hqOthers()
         others.forEach { $0.terminate() }
         if !hqWait(5, { others.allSatisfy(\.isTerminated) }) { others.forEach { $0.forceTerminate() } }
-    } else if hqLogin.status == .enabled, hqKickstart() {
+    } else if hqLogin.status == .enabled, hqKickstartAfterExit() {
         exit(0)
     }
 }
@@ -231,7 +255,9 @@ private var hqLogin: SMAppService { SMAppService.agent(plistName: "\(hqID).login
     let before = hqVersion
     let center = DistributedNotificationCenter.default()
     var finished = false, heard = false, failed = false, installing: String?
+    let request = ["id": UUID().uuidString]
     let token = center.addObserver(forName: hqUpdateReply, object: nil, queue: .main) { n in
+        guard n.userInfo?["id"] as? String == request["id"] else { return }   // another command's replies
         let text = n.userInfo?["message"] as? String ?? ""
         let state = n.userInfo?["state"] as? String ?? ""
         MainActor.assumeIsolated {
@@ -243,8 +269,8 @@ private var hqLogin: SMAppService { SMAppService.agent(plistName: "\(hqID).login
         }
     }
     // Sent again every second until the first reply: an app just started may not listen yet (measured 2026-12-09: a
-    // request right after `start` was lost). The id makes the repeats one request for the app.
-    let request = ["id": UUID().uuidString]
+    // request right after `start` was lost). The id makes the repeats one request for the app, and
+    // the app answers only a request that carries one.
     var sent = Date.distantPast
     let answered = hqWait(180) {
         if !heard && Date().timeIntervalSince(sent) >= 1 {

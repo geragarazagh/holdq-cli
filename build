@@ -7,7 +7,7 @@ cd "${0:A:h}"
 # It changes per release, not per build. VERSION and FEED override the two for the local silent-update test only.
 # The bundle id is the windowed HoldQ's on purpose: its settings carry over, and the cask keeps the two
 # from being installed together (conflicts_with).
-version=${VERSION:-0.1} min=13.0 id=com.geragaraza.holdq name=HoldQ
+version=${VERSION:-0.2} min=13.0 id=com.geragaraza.holdq name=HoldQ
 feed=${FEED:-https://github.com/geragarazagh/holdq-cli/releases/latest/download/appcast.xml}
 app=$name.app
 xc=${XCODE_CONTENTS:-/Applications/Xcode.app/Contents}
