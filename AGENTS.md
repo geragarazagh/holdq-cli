@@ -1,0 +1,22 @@
+# AGENTS.md — HoldQ (CLI edition)
+
+HoldQ with no window: `⌘Q` quits only when held 1.0 s, zero permissions, plain Swift + AppKit + Carbon `RegisterEventHotKey`; every setting is a `holdq-cli` command and Sparkle updates install silently. The windowed HoldQ is a separate repo (geragarazagh/holdq); this one is a copy of its source with the window cut out (main.swift's hot key and HUD are the same code). No Xcode project; `./build` compiles directly with `swiftc`.
+
+## Architecture
+
+- `main.swift` — `holdTime` (1.0 s), layout-aware `quitKeyCode()`, Carbon `RegisterEventHotKey`, 120 Hz HUD ring (`HUD`), `NSRunningApplication.terminate()`. No window: a hot key failure goes to stderr.
+- `cli.swift` — `holdq-cli` (`status [--json]`, `login on|off`, `start`, `stop`, `update`, `--keycode`, `--version`, `--help`); the `--login` launch-agent trampoline (`open -g` and exit).
+- `updates.swift` — Sparkle 2.10.1 with a user driver that shows nothing: automatic download, installed at once through `updater(_:willInstallUpdateOnQuit:immediateInstallationBlock:)`; `holdq-cli update` asks the running app over a distributed notification and prints its replies.
+
+## Build
+
+- `./build` — ad-hoc signed `HoldQ.app` (`-target arm64-apple-macos13.0`, LSUIElement). Works with Command Line Tools alone (`iconutil` fallback); full Xcode for `Assets.car` (required when `SIGN_ID` is set). `VERSION=… FEED=… ./build` only for a local update test.
+- Release: `~/.local/share/signing/release .` (Developer ID, notarised DMG, `appcast.xml` for `releases/latest/download/appcast.xml` of this repo).
+
+## Invariants
+
+- **Zero permissions**: Carbon `RegisterEventHotKey`, never a `CGEventTap`.
+- **No window, ever**: no NSWindow/NSAlert code; with no command it just runs in the background; unknown `--flags` exit 1.
+- **Same bundle id as the windowed HoldQ** (`com.geragaraza.holdq`): the two are alternatives (cask `conflicts_with`), never installed together.
+- **Settings never written for Sparkle**: automatic updates come from Info.plist only, so the windowed edition, sharing the defaults domain, stays asking.
+- **Not in /Applications**: installed where Spotlight does not index apps (Homebrew's Caskroom, `~/.local`), shown in Login Items by its name and icon.
