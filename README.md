@@ -2,7 +2,7 @@
 
 # HoldQ CLI
 
-HoldQ without its window: quit protection for Mac, set from the command line by a person or an AI agent. ⌘Q quits an app only when held for a second.
+HoldQ without its window: quit protection for Mac, set from the command line by a person or an agent. ⌘Q quits an app only when held for a second.
 
 Apple silicon.
 
