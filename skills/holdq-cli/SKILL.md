@@ -28,9 +28,9 @@ holdq-cli status --json  # version, running, holdSeconds, quitKeyCode, openAtLog
 ## Commands
 
 - `holdq-cli status [--json]`: version, running state, hold duration (1.0 s, fixed), the ⌘Q key code, Open at Login.
-- `holdq-cli login on|off`: Open at Login. If macOS asks for approval, the user turns HoldQ on in System Settings > General > Login Items & Extensions.
+- `holdq-cli login on|off`: Open at Login. Run `login on` again after `brew upgrade --greedy`, which moves the app. If macOS asks for approval, the user turns HoldQ on in System Settings > General > Login Items & Extensions.
 - `holdq-cli start` / `holdq-cli stop`: start in the background / quit.
-- `holdq-cli update`: check for an update now; a found one installs and HoldQ restarts by itself. It also checks daily on its own.
+- `holdq-cli update`: check for an update now (HoldQ must be running, else exit 1); a found one installs and HoldQ restarts by itself. It also checks daily on its own.
 - `holdq-cli --keycode`: the key code ⌘Q is taken from in the current layout.
 - `holdq-cli --version`, `--help`. Unknown flags exit 1.
 

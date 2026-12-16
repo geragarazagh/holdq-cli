@@ -144,7 +144,7 @@ private var hqLogin: SMAppService { SMAppService.agent(plistName: "\(hqID).login
     let named = URL(fileURLWithPath: rawArgs[0]).lastPathComponent != exe
     let rest = Array(rawArgs.dropFirst())
     let usage = """
-    Usage: \(holdqCliName) status [--json]      prints version, running state, hold duration and mapped ⌘Q keycode
+    Usage: \(holdqCliName) status [--json]      prints version, running state, hold duration, mapped ⌘Q keycode and Open at Login
            \(holdqCliName) login on|off         turns Open at Login on or off
            \(holdqCliName) start | stop         starts HoldQ in the background / quits it
            \(holdqCliName) update               checks for an update now and installs it silently
