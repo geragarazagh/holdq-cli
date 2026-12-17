@@ -241,7 +241,10 @@ private var onKey: ((Bool) -> Void)?
                      EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
         InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             let down = GetEventKind(event) == UInt32(kEventHotKeyPressed)
-            DispatchQueue.main.async { onKey?(down) }
+            // Through the run loop, not the main queue: an alert opened from a block of that queue (Sparkle's own too) holds the
+            // queue until it is closed, and ⌘Q would be dead in every app meanwhile.
+            CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { onKey?(down) }
+            CFRunLoopWakeUp(CFRunLoopGetMain())
             return noErr
         }, 2, &specs, nil, nil)
         register()
