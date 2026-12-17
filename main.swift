@@ -73,6 +73,9 @@ private var onKey: ((Bool) -> Void)?
     let icon = NSImageView(frame: NSRect(x: 98, y: 70, width: 64, height: 64))
     let label = NSTextField(labelWithString: "")
     let ring = CAShapeLayer(), track = CAShapeLayer(), ringHost = CALayer()
+    // Under the ring and the line: the material alone turns mid-grey over a window of the other brightness, and white text
+    // on it fell to 2.6:1 (a white window under the dark sign, 27, 2026-12-17).
+    let tint = CALayer()
 
     init() {
         panel.level = .popUpMenu
@@ -107,6 +110,10 @@ private var onKey: ((Bool) -> Void)?
             ringHost.addSublayer(layer)
         }
         ring.strokeEnd = 0
+        tint.cornerRadius = 18
+        tint.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        tint.frame = blur.bounds
+        blur.layer?.addSublayer(tint)
         blur.layer?.addSublayer(ringHost)
         blur.addSubview(icon)
         label.font = .systemFont(ofSize: 13, weight: .medium)
@@ -149,6 +156,10 @@ private var onKey: ((Bool) -> Void)?
             ring.strokeColor = NSColor.labelColor.withAlphaComponent(0.9).cgColor
             track.strokeColor = NSColor.labelColor.withAlphaComponent(0.18).cgColor
         }
+        let dark = panel.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        tint.backgroundColor = CGColor(gray: dark ? 0 : 1, alpha: 0.45)
+        CATransaction.commit()
         // An empty ring before the window shows, flushed to the window server at once: otherwise the first frame of
         // a new press could show the last one's ring (seen on 26).
         ring.removeAllAnimations()

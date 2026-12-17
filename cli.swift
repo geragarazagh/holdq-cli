@@ -117,10 +117,10 @@ private var hqState: (() -> (key: Int, error: OSStatus))?
     if let port { CFRunLoopAddSource(CFRunLoopGetMain(), CFMessagePortCreateRunLoopSource(nil, port, 0), .commonModes) }
 }
 
-private func hqAsk() -> [String: Any]? {
+private func hqAsk(within left: Double) -> [String: Any]? {
     guard let port = CFMessagePortCreateRemote(nil, hqPort) else { return nil }
     var reply: Unmanaged<CFData>?
-    guard CFMessagePortSendRequest(port, 0, nil, 1, 2, CFRunLoopMode.defaultMode.rawValue, &reply) == kCFMessagePortSuccess,
+    guard CFMessagePortSendRequest(port, 0, nil, left / 2, left / 2, CFRunLoopMode.defaultMode.rawValue, &reply) == kCFMessagePortSuccess,
           let data = reply?.takeRetainedValue() else { return nil }
     return (try? JSONSerialization.jsonObject(with: data as Data)) as? [String: Any]
 }
@@ -258,12 +258,16 @@ private var hqLogin: SMAppService { SMAppService.agent(plistName: "\(hqID).login
     }
     let json = tail == ["--json"]
     guard tail.isEmpty || json else { hqFail(usage) }
-    var app = hqAsk()
-    // A copy just started answers once it is up: 3 s at most.
-    for _ in 0..<30 where app == nil && hqRunning() { usleep(100_000); app = hqAsk() }
+    // A copy just started answers once it is up, a hung one never: 3 s in all.
+    let end = CFAbsoluteTimeGetCurrent() + 3
+    var app = hqAsk(within: 3)
+    while app == nil, hqRunning(), case let left = end - CFAbsoluteTimeGetCurrent(), left > 0.2 { usleep(100_000); app = hqAsk(within: left - 0.1) }
     let version = app?["version"] as? String ?? hqVersion
     let running = app != nil || hqRunning()
-    let active = app?["error"] as? Int == 0
+    // Asked and not answered is neither: null and "unknown", said on stderr.
+    let error = app?["error"] as? Int
+    let active: Bool? = app == nil && running ? nil : error == 0
+    if active == nil { FileHandle.standardError.write(Data("HoldQ runs but did not answer within 3 s: hung, or older than 0.3.\n".utf8)) }
     let hold = app?["holdSeconds"] as? Double ?? holdTime
     let code = app?["quitKeyCode"] as? Int ?? quitKeyCode()
     let login = hqLogin.status == .enabled
@@ -271,7 +275,8 @@ private var hqLogin: SMAppService { SMAppService.agent(plistName: "\(hqID).login
         hqJSON([
             "version": version,
             "running": running,
-            "active": active,
+            "active": active as Any? ?? NSNull(),
+            "error": error ?? 0,
             "holdSeconds": hold,
             "quitKeyCode": code,
             "openAtLogin": login,
@@ -279,7 +284,8 @@ private var hqLogin: SMAppService { SMAppService.agent(plistName: "\(hqID).login
     }
     print("version: \(version)")
     print("running: \(running ? "yes" : "no")")
-    print("active: \(active ? "yes" : "no")")
+    print("active: \(active.map { $0 ? "yes" : "no" } ?? "unknown")")
+    if let error, error != 0 { print("error: \(error)") }
     print("holdSeconds: \(hold)")
     print("quitKeyCode: \(code)")
     print("openAtLogin: \(login ? "yes" : "no")")
