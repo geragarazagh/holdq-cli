@@ -214,7 +214,7 @@ private var onKey: ((Bool) -> Void)?
         CATransaction.commit()
         NSAnimationContext.runAnimationGroup({ c in
             // Released early: ease-in, so the stopped ring stays readable for a moment before it goes.
-            c.duration = quit ? 0.15 : 0.3
+            c.duration = quit ? 0.15 : 0.25
             c.timingFunction = CAMediaTimingFunction(name: quit ? .easeOut : .easeIn)
             panel.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
