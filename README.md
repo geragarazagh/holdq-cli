@@ -19,7 +19,8 @@ Or download [`HoldQ.dmg`](https://github.com/geragarazagh/holdq-cli/releases/lat
 ## Commands
 
 ```text
-Usage: holdq-cli status [--json]      prints version, running state, hold duration, mapped ⌘Q keycode and Open at Login
+Usage: holdq-cli status [--json]      prints version, running state, whether ⌘Q is held back now, hold
+                                     duration, mapped ⌘Q keycode and Open at Login
        holdq-cli login on|off         turns Open at Login on or off
        holdq-cli start | stop         starts HoldQ in the background / quits it
        holdq-cli update               checks for an update now and installs it silently
