@@ -10,13 +10,13 @@
 //   Accessibility (since macOS 27 «Device Control and Data Access»), no Input Monitoring. The older
 //   apps of this kind (SlowQuitApps and its forks) use an event tap, which needs that permission and
 //   broke on new systems (their issues 97, 99, 101, 102).
-// - The hold quits the app that owns the menu bar, the one a ⌘Q would have gone to, through
+// - The hold quits the frontmost app, the one a ⌘Q would have gone to, through
 //   NSRunningApplication.terminate(): the quit Apple Event, the same request as File > Quit, so the
 //   app still asks about unsaved work. Finder has no Quit in its menu unless QuitMenuItem is set, so
-//   there a hold does nothing, as ⌘Q does.
-// - The key is the one that types "q" with ⌘ held in the current Latin layout: the physical Q in
-//   QWERTY, ABC, Russian, Ukrainian; the right key in Dvorak and the like. Looked up again when the
-//   layout changes.
+//   there a hold does nothing, as ⌘Q does; the same over macOS's own background helpers (a permission prompt).
+// - The key is the one that gives "q" with ⌘ held in the current layout: the physical Q in QWERTY, ABC,
+//   Russian, Ukrainian; the right key in Dvorak and the like. A layout with no Latin letters even under ⌘
+//   gives way to the last Latin one. Looked up again when the layout changes.
 // - ⌘⇧Q (Log Out) and ⌥⌘Q (Quit and keep windows) are other combinations and stay untouched.
 //
 // Check the key lookup without starting the app: holdq-cli --keycode  prints the key code ⌘Q is taken from.
@@ -26,11 +26,22 @@ import Carbon.HIToolbox
 
 let holdTime: TimeInterval = 1.0
 
-// The virtual key that gives "q" with ⌘ held in the current ASCII-capable layout.
+// The virtual key that gives "q" with ⌘ held: in the current layout first (Russian has its own Latin letters under ⌘,
+// whatever Latin layout was used before it), then in the last ASCII-capable one.
 func quitKeyCode() -> Int {
-    guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
-          let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return kVK_ANSI_Q }
-    let data = unsafeBitCast(raw, to: CFData.self)
+    for copy in [TISCopyCurrentKeyboardLayoutInputSource, TISCopyCurrentASCIICapableKeyboardLayoutInputSource] {
+        if let source = copy()?.takeRetainedValue(), let key = quitKeyCode(in: source) { return key }
+    }
+    return kVK_ANSI_Q
+}
+
+private func quitKeyCode(in source: TISInputSource) -> Int? {
+    guard let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+    let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue()
+    return withExtendedLifetime((source, data)) { quitKeyCode(inLayout: data) }
+}
+
+private func quitKeyCode(inLayout data: CFData) -> Int? {
     let layout = unsafeBitCast(CFDataGetBytePtr(data), to: UnsafePointer<UCKeyboardLayout>.self)
     for key in 0..<128 {
         var dead: UInt32 = 0, count = 0
@@ -39,7 +50,7 @@ func quitKeyCode() -> Int {
                                     OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, 4, &count, &chars)
         if status == noErr, String(utf16CodeUnits: chars, count: count).lowercased() == "q" { return key }
     }
-    return kVK_ANSI_Q
+    return nil
 }
 
 // Test builds only (TRACE=1 ./build): every 4 ms while the sign is up, the time, the ring as drawn (presentation
@@ -108,13 +119,14 @@ private var onKey: ((Bool) -> Void)?
 
     // start: CACurrentMediaTime() of the press. The ring and the quit timer both count from it, so the ring is
     // full exactly when the app is told to quit, never before.
-    func show(_ app: NSRunningApplication, start: CFTimeInterval) {
+    func show(_ app: NSRunningApplication, line: String, start: CFTimeInterval) {
         // The icon NSRunningApplication gives is small (32 pt) and an image view never enlarges by default.
         let image = app.icon?.copy() as? NSImage
         image?.size = NSSize(width: 64, height: 64)
         icon.image = image
         icon.imageScaling = .scaleProportionallyUpOrDown
-        label.stringValue = "Hold ⌘Q to quit \(app.localizedName ?? "")"
+        label.stringValue = line
+        announce(line)
         // One line takes 18 pt; when the line needs more, a second line adds the font's own line height and the
         // sign grows by it (at most two lines: maximumNumberOfLines cuts the rest).
         let one: CGFloat = 18
@@ -170,6 +182,12 @@ private var onKey: ((Bool) -> Void)?
     var probe: Timer?
     #endif
 
+    // The sign never becomes key, so VoiceOver would not read it: its line is said as an announcement.
+    private func announce(_ line: String) {
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: line, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
     // quit: the hold reached its second and the app was told to quit; the ring shows full while the sign fades.
     // Otherwise the ring stays where it was at the release and fades from there: a full ring means only a quit.
     // (Removing the animation alone would show the layer's own value, which is why the ring once jumped to full.)
@@ -204,6 +222,7 @@ private var onKey: ((Bool) -> Void)?
     var target: NSRunningApplication?
     var timer: Timer?
     var holding = false
+    var keyError: OSStatus = noErr   // of the last registration; `holdq-cli status` says it
 
     func applicationDidFinishLaunching(_ n: Notification) {
         onKey = { [weak self] down in self?.key(down: down) }
@@ -215,26 +234,38 @@ private var onKey: ((Bool) -> Void)?
             return noErr
         }, 2, &specs, nil, nil)
         register()
-        DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
-                                                            object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.register() }
+        // At once, also while HoldQ is in the background: AppKit holds these notifications back from an inactive app.
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(layoutChanged),
+                                                            name: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
+                                                            object: nil, suspensionBehavior: .deliverImmediately)
+        // Another app came to the front during the hold: what was held for the old one quits nothing.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            let pid = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+            MainActor.assumeIsolated {
+                guard let self, self.holding, pid != self.target?.processIdentifier else { return }
+                self.release(quitIfDue: false)
+            }
         }
         Updates.shared.start()
+        serveStatus { [weak self] in (self?.key ?? 0, self?.keyError ?? noErr) }
     }
 
     // Opened again (double-click, `open`) while running: there is no window to show, so nothing happens.
     func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows: Bool) -> Bool { false }
 
+    @objc func layoutChanged() { register() }
+
     func register() {
         let code = quitKeyCode()
         if hotKey != nil && code == key { return }
+        release(quitIfDue: false)   // the old key's release would never be reported
         if let hotKey { UnregisterEventHotKey(hotKey) }
         hotKey = nil
         key = code
         let id = EventHotKeyID(signature: OSType(0x484F_4C44), id: 1)   // 'HOLD'
-        let status = RegisterEventHotKey(UInt32(code), UInt32(cmdKey), id, GetApplicationEventTarget(), 0, &hotKey)
+        keyError = RegisterEventHotKey(UInt32(code), UInt32(cmdKey), id, GetApplicationEventTarget(), 0, &hotKey)
         // No window to say it in: the fault goes to stderr (Console, or the terminal it was started from).
-        if status != noErr { FileHandle.standardError.write(Data("HoldQ: ⌘Q can’t be used (error \(status))\n".utf8)) }
+        if keyError != noErr { FileHandle.standardError.write(Data("HoldQ: ⌘Q can’t be used (error \(keyError))\n".utf8)) }
     }
 
     func key(down: Bool) {
@@ -247,15 +278,21 @@ private var onKey: ((Bool) -> Void)?
         holding = true
         target = app
         let start = CACurrentMediaTime()
-        hud.show(app, start: start)
+        hud.show(app, line: "Hold ⌘Q to quit \(app.localizedName ?? "")", start: start)
         // Every display frame (120 Hz on ProMotion): ⌘ still held, and the second is up. Tolerance 0, so the quit
         // comes at most one frame after the ring is drawn full.
+        var last = start, notBefore = start + holdTime
         let t = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 // ⌘ let go while Q stays down: a ⌘Q is no longer held.
                 if !CGEventSource.flagsState(.combinedSessionState).contains(.maskCommand) { self.release(quitIfDue: false); return }
-                if CACurrentMediaTime() - start >= holdTime { self.release(quitIfDue: true) }
+                // After a stall of the main thread Q's release may still wait in the queue: 0.1 s for it to arrive. (Asking
+                // the system whether Q is down needs Input Monitoring: without it keyState says no, 13 and 27, 2026-12-17.)
+                let now = CACurrentMediaTime()
+                if now - last > 0.1 { notBefore = max(notBefore, now + 0.1) }
+                last = now
+                if now >= notBefore { self.release(quitIfDue: true) }
             }
         }
         t.tolerance = 0
@@ -271,17 +308,17 @@ private var onKey: ((Bool) -> Void)?
         holding = false
         timer?.invalidate(); timer = nil
         hud.hide(quit: quitIfDue)
-        if quitIfDue, let target {
-            if target.processIdentifier == ProcessInfo.processInfo.processIdentifier { NSApp.terminate(nil) } else { target.terminate() }
-        }
+        if quitIfDue { target?.terminate() }
         target = nil
     }
 
-    // Whether ⌘Q would quit this app. Finder shows no Quit item unless a person turned it on.
+    // Whether ⌘Q would quit this app. Finder shows no Quit item unless a person turned it on; macOS's own helpers with no
+    // Dock icon (permission prompts, the login window) have none.
     func quits(_ app: NSRunningApplication) -> Bool {
         if app.bundleIdentifier == "com.apple.finder" {
             return UserDefaults(suiteName: "com.apple.finder")?.bool(forKey: "QuitMenuItem") ?? false
         }
+        if app.activationPolicy != .regular, app.bundleURL?.path.hasPrefix("/System/Library/") == true { return false }
         return true
     }
 }

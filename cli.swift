@@ -1,7 +1,7 @@
 // The command line of HoldQ's CLI edition, the only way to set it: there is no window. Run as holdq-cli (a symlink to
 // HoldQ.app/Contents/MacOS/HoldQ) or as HoldQ with a command:
 //
-//   holdq-cli status [--json]     version, running state, hold duration, ⌘Q key code, Open at Login
+//   holdq-cli status [--json]     version, running state, whether ⌘Q is held back now, hold duration, key code, Open at Login
 //   holdq-cli login on|off        Open at Login (the window's switch)
 //   holdq-cli start | stop        start it in the background / quit it (the window's Quit)
 //   holdq-cli update              check for an update now and install it silently (the window's Check for Updates…)
@@ -100,6 +100,31 @@ private func holdqAnswersForItself() -> Bool {
     return getppid() == 1
 }
 
+// The running app answers `status` itself, over a CFMessagePort named after its bundle id: whether it holds ⌘Q now, by
+// which key and at what version. A process in the list proves none of that (a failed registration, a hung copy, a bundle
+// replaced under it).
+private let hqPort = "\(hqID).status" as CFString
+private var hqState: (() -> (key: Int, error: OSStatus))?
+
+@MainActor func serveStatus(_ state: @escaping () -> (key: Int, error: OSStatus)) {
+    hqState = state
+    let port = CFMessagePortCreateLocal(nil, hqPort, { _, _, _, _ in
+        guard let s = hqState?(),
+              let d = try? JSONSerialization.data(withJSONObject: ["version": hqVersion,
+                                                                   "quitKeyCode": s.key, "error": Int(s.error), "holdSeconds": holdTime]) else { return nil }
+        return Unmanaged.passRetained(d as CFData)
+    }, nil, nil)
+    if let port { CFRunLoopAddSource(CFRunLoopGetMain(), CFMessagePortCreateRunLoopSource(nil, port, 0), .commonModes) }
+}
+
+private func hqAsk() -> [String: Any]? {
+    guard let port = CFMessagePortCreateRemote(nil, hqPort) else { return nil }
+    var reply: Unmanaged<CFData>?
+    guard CFMessagePortSendRequest(port, 0, nil, 1, 2, CFRunLoopMode.defaultMode.rawValue, &reply) == kCFMessagePortSuccess,
+          let data = reply?.takeRetainedValue() else { return nil }
+    return (try? JSONSerialization.jsonObject(with: data as Data)) as? [String: Any]
+}
+
 private func hqFail(_ s: String) -> Never {
     FileHandle.standardError.write(Data((s + "\n").utf8))
     exit(1)
@@ -144,14 +169,18 @@ private var hqLogin: SMAppService { SMAppService.agent(plistName: "\(hqID).login
     let named = URL(fileURLWithPath: rawArgs[0]).lastPathComponent != exe
     let rest = Array(rawArgs.dropFirst())
     let usage = """
-    Usage: \(holdqCliName) status [--json]      prints version, running state, hold duration, mapped ⌘Q keycode and Open at Login
+    Usage: \(holdqCliName) status [--json]      prints version, running state, whether ⌘Q is held back now, hold
+                                         duration, mapped ⌘Q keycode and Open at Login
            \(holdqCliName) login on|off         turns Open at Login on or off
            \(holdqCliName) start | stop         starts HoldQ in the background / quits it
            \(holdqCliName) update               checks for an update now and installs it silently
            \(holdqCliName) --keycode            prints the virtual keycode for ⌘Q in the current layout
            \(holdqCliName) --version | --help
     """
-    let guiFlags: Set<String> = ["--login", "--background", "--dark"]
+    var guiFlags: Set<String> = ["--login", "--background"]
+    #if TRACE
+    guiFlags.insert("--dark")
+    #endif
     guard let cmd = rest.first else {
         if named { print(usage); exit(0) }
         return false
@@ -168,10 +197,11 @@ private var hqLogin: SMAppService { SMAppService.agent(plistName: "\(hqID).login
     case "status", "login", "start", "stop", "update":
         break
     default:
-        if named || (cmd.hasPrefix("--") && !guiFlags.contains(cmd)) { hqFail(usage) }
+        // A single dash passes: AppKit takes such arguments (-AppleLanguages …).
+        if named || !cmd.hasPrefix("-") || (cmd.hasPrefix("--") && !guiFlags.contains(cmd)) { hqFail(usage) }
         return false
     }
-    if holdqAnswersForItself() {
+    if cmd != "status" && holdqAnswersForItself() {   // status only reads, so it answers a launchd job too
         hqFail("\(holdqCliName) runs from a terminal or script, not launched as an app or launchd job.")
     }
     switch cmd {
@@ -228,21 +258,29 @@ private var hqLogin: SMAppService { SMAppService.agent(plistName: "\(hqID).login
     }
     let json = tail == ["--json"]
     guard tail.isEmpty || json else { hqFail(usage) }
-    let running = hqRunning()
-    let code = quitKeyCode()
+    var app = hqAsk()
+    // A copy just started answers once it is up: 3 s at most.
+    for _ in 0..<30 where app == nil && hqRunning() { usleep(100_000); app = hqAsk() }
+    let version = app?["version"] as? String ?? hqVersion
+    let running = app != nil || hqRunning()
+    let active = app?["error"] as? Int == 0
+    let hold = app?["holdSeconds"] as? Double ?? holdTime
+    let code = app?["quitKeyCode"] as? Int ?? quitKeyCode()
     let login = hqLogin.status == .enabled
     if json {
         hqJSON([
-            "version": hqVersion,
+            "version": version,
             "running": running,
-            "holdSeconds": holdTime,
+            "active": active,
+            "holdSeconds": hold,
             "quitKeyCode": code,
             "openAtLogin": login,
         ])
     }
-    print("version: \(hqVersion)")
+    print("version: \(version)")
     print("running: \(running ? "yes" : "no")")
-    print("holdSeconds: \(holdTime)")
+    print("active: \(active ? "yes" : "no")")
+    print("holdSeconds: \(hold)")
     print("quitKeyCode: \(code)")
     print("openAtLogin: \(login ? "yes" : "no")")
     exit(0)

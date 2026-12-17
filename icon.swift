@@ -5,15 +5,21 @@
 // 1024 px, transparent; the plate is the system's own fill (./build writes icon.json and runs actool).
 // Grid from STT's icon, so the family matches: drawn on the old 824 px plate (100..924) scaled to the canvas; the mark
 // is 576 tall like STT's tallest bar, the line 64 (two of STT's 32 px bars). Ink #1C1C1E on light (STT's), white on dark.
-// Usage: icon <dir> writes <dir>/light.png and <dir>/dark.png.
+// Usage: icon <dir> writes <dir>/light.png and <dir>/dark.png; icon <dir> plate writes <dir>/plate.png, the light one on a
+// white plate, for a build without Xcode (an .icns has no system fill).
 
 import AppKit
 
-func draw(_ light: Bool) -> NSBitmapImageRep {
+func draw(_ light: Bool, plate: Bool = false) -> NSBitmapImageRep {
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024, bitsPerSample: 8, samplesPerPixel: 4,
                                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     let c = NSGraphicsContext(bitmapImageRep: rep)!.cgContext
-    c.scaleBy(x: 1024 / 824, y: 1024 / 824); c.translateBy(x: -100, y: -100)
+    if plate {   // macOS 13-15's own shape: 824 px, corner 185.4, on a transparent 1024 canvas
+        c.setFillColor(CGColor(gray: 1, alpha: 1))
+        c.addPath(CGPath(roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824), cornerWidth: 185.4, cornerHeight: 185.4, transform: nil)); c.fillPath()
+    } else {
+        c.scaleBy(x: 1024 / 824, y: 1024 / 824); c.translateBy(x: -100, y: -100)
+    }
     func ink(_ a: CGFloat) -> CGColor {
         light ? CGColor(srgbRed: 0x1C / 255, green: 0x1C / 255, blue: 0x1E / 255, alpha: a) : CGColor(gray: 1, alpha: a)
     }
@@ -32,6 +38,10 @@ func draw(_ light: Bool) -> NSBitmapImageRep {
 }
 
 let out = CommandLine.arguments[1]
+if CommandLine.arguments.count > 2 {
+    try! draw(true, plate: true).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(out)/plate.png"))
+    exit(0)
+}
 for (name, light) in [("light", true), ("dark", false)] {
     try! draw(light).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(out)/\(name).png"))
 }

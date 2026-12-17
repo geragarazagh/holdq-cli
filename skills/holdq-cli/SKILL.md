@@ -22,12 +22,12 @@ If it is missing, install with `brew install geragarazagh/tap/holdq-cli`. If the
 ```sh
 holdq-cli start          # runs in the background, nothing on screen
 holdq-cli login on       # Open at Login; shows as «HoldQ» in System Settings > General > Login Items
-holdq-cli status --json  # version, running, holdSeconds, quitKeyCode, openAtLogin
+holdq-cli status --json  # version, running, active, holdSeconds, quitKeyCode, openAtLogin
 ```
 
 ## Commands
 
-- `holdq-cli status [--json]`: version, running state, hold duration (1.0 s, fixed), the ⌘Q key code, Open at Login.
+- `holdq-cli status [--json]`: version, running state, `active` (⌘Q is held back now), hold duration (1.0 s, fixed), the ⌘Q key code, Open at Login.
 - `holdq-cli login on|off`: Open at Login. Run `login on` again after `brew upgrade --greedy`, which moves the app. If macOS asks for approval, the user turns HoldQ on in System Settings > General > Login Items & Extensions.
 - `holdq-cli start` / `holdq-cli stop`: start in the background / quit.
 - `holdq-cli update`: check for an update now (HoldQ must be running, else exit 1); a found one installs and HoldQ restarts by itself. It also checks daily on its own.
@@ -36,4 +36,4 @@ holdq-cli status --json  # version, running, holdSeconds, quitKeyCode, openAtLog
 
 ## Customizing & rebuilding from source
 
-Clone `https://github.com/geragarazagh/holdq-cli`, read `AGENTS.md`, edit `holdTime` in `main.swift`, run `./build` (Xcode Command Line Tools are enough for an ad-hoc build).
+Clone `https://github.com/geragarazagh/holdq-cli`, read `AGENTS.md`, edit `holdTime` in `main.swift`, run `./build` (Xcode Command Line Tools are enough for an ad-hoc build), `holdq-cli stop`, replace the app, `holdq-cli start`. The next silent update brings the stock 1.0 s back unless `SUEnableAutomaticChecks` and `SUAutomaticallyUpdate` are false in `build`.
