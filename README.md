@@ -14,7 +14,7 @@ holdq-cli start
 holdq-cli login on
 ```
 
-Or download [`HoldQ.dmg`](https://github.com/geragarazagh/holdq-cli/releases/latest/download/HoldQ.dmg).
+Or download [`HoldQ.dmg`](https://github.com/geragarazagh/holdq-cli/releases/latest/download/HoldQ.dmg); the command is then `/Applications/HoldQ.app/Contents/MacOS/HoldQ`.
 
 ## Commands
 
