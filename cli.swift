@@ -207,6 +207,9 @@ private var hqLogin: SMAppService { SMAppService.agent(plistName: "\(hqID).login
     switch cmd {
     case "login":
         guard tail.count == 1, let on = ["on": true, "off": false][tail[0]] else { hqFail(usage) }
+        let ran = hqRunning()
+        // Refused by macOS after the running copy was quit for it: that copy is started again, or nothing would be at work.
+        func back() { if ran && !hqRunning() { hqOpen() } }
         do {
             if on {
                 if hqLogin.status == .requiresApproval {
@@ -234,10 +237,17 @@ private var hqLogin: SMAppService { SMAppService.agent(plistName: "\(hqID).login
                 if wasRunning { hqOpen() }
             }
         } catch {
+            back()
             hqFail("Open at Login could not be turned \(on ? "on" : "off"): \(error.localizedDescription)")
         }
         let now = hqLogin.status == .enabled
-        guard now == on else { hqFail("Open at Login is still \(now ? "on" : "off").") }
+        guard now == on else {
+            back()
+            if on && hqLogin.status == .requiresApproval {
+                hqFail("Open at Login waits for approval: System Settings > General > Login Items & Extensions, turn HoldQ on.")
+            }
+            hqFail("Open at Login is still \(now ? "on" : "off").")
+        }
         print("openAtLogin: \(on ? "yes" : "no")"); exit(0)
     case "start":
         guard tail.isEmpty else { hqFail(usage) }
