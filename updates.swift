@@ -111,7 +111,9 @@ extension URLSessionConfiguration {
 
     nonisolated func showUpdateNotFoundWithError(_ error: any Error) async {
         let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-        await MainActor.run { reply("HoldQ \(current) is the newest version.", "current") }
+        // Sparkle also comes here when there is a newer one this Mac cannot run; its raw value: systemIsTooOld is 3.
+        let tooOld = ((error as NSError).userInfo[SPUNoUpdateFoundReasonKey] as? NSNumber)?.intValue == 3
+        await MainActor.run { reply(tooOld ? "A newer HoldQ needs a newer macOS; HoldQ \(current) is the last for this one." : "HoldQ \(current) is the newest version.", "current") }
     }
 
     nonisolated func showUpdaterError(_ error: any Error) async {
