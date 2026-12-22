@@ -145,8 +145,10 @@ private var onKey: ((Bool) -> Void)?
         CATransaction.begin(); CATransaction.setDisableActions(true)
         ringHost.frame = CGRect(x: 86, y: 58 + extra, width: 88, height: 88)
         CATransaction.commit()
-        // The screen with the active window, as macOS's own volume and brightness signs use.
-        let screen = NSScreen.main ?? NSScreen.screens.first
+        // The screen with the active window. NSScreen.main says it only where every display has Spaces of its own; with that
+        // off it is the one with the menu bar, so the front window is looked up in the window list first (its owner and
+        // place need no permission).
+        let screen = Self.screen(of: app.processIdentifier) ?? NSScreen.main ?? NSScreen.screens.first
         if let f = screen?.frame {
             panel.setFrameOrigin(NSPoint(x: f.midX - panel.frame.width / 2, y: f.minY + f.height * 0.42 - panel.frame.height / 2))
         }
@@ -192,6 +194,16 @@ private var onKey: ((Bool) -> Void)?
     #if TRACE
     var probe: Timer?
     #endif
+
+    // Only with several displays; the list is short on one Space and comes in about a millisecond.
+    static func screen(of pid: pid_t) -> NSScreen? {
+        guard NSScreen.screens.count > 1, let top = NSScreen.screens.first?.frame.maxY,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+              let w = list.first(where: { ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }),
+              let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { return nil }
+        let mid = NSPoint(x: r.midX, y: top - r.midY)   // the list counts from the top, AppKit from the bottom
+        return NSScreen.screens.first { $0.frame.contains(mid) }
+    }
 
     // The sign never becomes key, so VoiceOver would not read it: its line is said as an announcement.
     private func announce(_ line: String) {
