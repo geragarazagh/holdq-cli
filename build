@@ -43,7 +43,7 @@ done
 # refuses to launch the result. Apple silicon only: Intel can't be tested on a Mac without Rosetta.
 # TRACE=1 makes a test build that reports the ring and the window alpha (see main.swift); never released.
 swiftc -O ${TRACE:+-DTRACE} -target arm64-apple-macos$min -F vendor -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
-  -o "$app/Contents/MacOS/$name" main.swift cli.swift updates.swift
+  -o "$app/Contents/MacOS/$name" main.swift remote.swift busy.swift cli.swift updates.swift
 
 # App icon, Apple's way (as in #HEX's build, where the reasons are written out): Icon Composer document -> actool ->
 # Assets.car (macOS 26+, follows the theme) and AppIcon.icns (macOS 13-15).

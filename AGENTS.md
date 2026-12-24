@@ -6,6 +6,8 @@ HoldQ with no window: `⌘Q` quits only when held 1.0 s, zero permissions, plain
 
 - `main.swift` — `holdTime` (1.0 s), layout-aware `quitKeyCode()`, Carbon `RegisterEventHotKey`, the HUD ring (`HUD`, a Core Animation fill) with a 120 Hz timer watching ⌘ and the deadline, `NSRunningApplication.terminate()`. No window: a hot key failure goes to stderr.
 - `cli.swift` — `holdq-cli` (`status [--json]`, answered by the running app over a `CFMessagePort`: `active` means ⌘Q is registered now; `login on|off`, `start`, `stop`, `update`, `--keycode`, `--version`, `--help`); Open at Login as a launchd job that runs the app with `KeepAlive {Crashed}` (restarted after a crash, not after a clean quit) and `joinLoginJob()`, which keeps the running copy the job's own (any other launch kickstarts the job and exits).
+- `busy.swift` — whether the app under the hold keeps the Mac or the screen awake (`IOPMCopyAssertionsByProcess`, no permission): the sign then says it is busy.
+- `remote.swift` — remote desktops and virtual machines, by bundle id: while one is in front ⌘Q is let go and reaches it. No setting.
 - `updates.swift` — Sparkle 2.10.1 with a user driver that shows nothing: automatic download, installed at once through `updater(_:willInstallUpdateOnQuit:immediateInstallationBlock:)`; `holdq-cli update` asks the running app over a distributed notification (with an id; requests without one are ignored, replies carry it) and prints its replies.
 
 ## Build

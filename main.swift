@@ -17,6 +17,8 @@
 // - The key is the one that gives "q" with ⌘ held in the current layout: the physical Q in QWERTY, ABC,
 //   Russian, Ukrainian; the right key in Dvorak and the like. A layout with no Latin letters even under ⌘
 //   gives way to the last Latin one. Looked up again when the layout changes.
+// - An app in the middle of a call, an export or a film is named busy in the sign (busy.swift); the hold is the same.
+// - A remote desktop or a virtual machine in front gets ⌘Q itself (remote.swift).
 // - ⌘⇧Q (Log Out) and ⌥⌘Q (Quit and keep windows) are other combinations and stay untouched.
 //
 // Check the key lookup without starting the app: holdq-cli --keycode  prints the key code ⌘Q is taken from.
@@ -47,7 +49,7 @@ private func quitKeyCode(inLayout data: CFData) -> Int? {
         var dead: UInt32 = 0, count = 0
         var chars = [UniChar](repeating: 0, count: 4)
         let status = UCKeyTranslate(layout, UInt16(key), UInt16(kUCKeyActionDown), UInt32(cmdKey >> 8) & 0xFF, UInt32(LMGetKbdType()),
-                                    OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, 4, &count, &chars)
+                                    OptionBits(kUCKeyTranslateNoDeadKeysMask), &dead, 4, &count, &chars)
         if status == noErr, String(utf16CodeUnits: chars, count: count).lowercased() == "q" { return key }
     }
     return nil
@@ -246,13 +248,15 @@ private var onKey: ((Bool) -> Void)?
     var target: NSRunningApplication?
     var timer: Timer?
     var holding = false
+    private var handlerError: OSStatus = noErr
     var keyError: OSStatus = noErr   // of the last registration; `holdq-cli status` says it
+    private var saidKeyError = false   // once a fault: it is asked for again at every change of app
 
     func applicationDidFinishLaunching(_ n: Notification) {
         onKey = { [weak self] down in self?.key(down: down) }
         var specs = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
                      EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
-        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+        handlerError = InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             let down = GetEventKind(event) == UInt32(kEventHotKeyPressed)
             // Through the run loop, not the main queue: an alert opened from a block of that queue (Sparkle's own too) holds the
             // queue until it is closed, and ⌘Q would be dead in every app meanwhile.
@@ -269,8 +273,9 @@ private var onKey: ((Bool) -> Void)?
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
             let pid = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
             MainActor.assumeIsolated {
-                guard let self, self.holding, pid != self.target?.processIdentifier else { return }
-                self.release(quitIfDue: false)
+                guard let self else { return }
+                if self.holding, pid != self.target?.processIdentifier { self.release(quitIfDue: false) }
+                self.register()   // left to a remote desktop, taken back after it; one macOS refused is asked for again
             }
         }
         Updates.shared.start()
@@ -283,6 +288,14 @@ private var onKey: ((Bool) -> Void)?
     @objc func layoutChanged() { register() }
 
     func register() {
+        // In a remote desktop or a virtual machine ⌘Q belongs to the computer on the screen, and a hot key cannot be passed on
+        // once taken: while such an app is in front it is let go.
+        if isRemoteScreen(NSWorkspace.shared.frontmostApplication?.bundleIdentifier) {
+            release(quitIfDue: false)
+            if let hotKey { UnregisterEventHotKey(hotKey) }
+            hotKey = nil; keyError = noErr
+            return
+        }
         let code = quitKeyCode()
         if hotKey != nil && code == key { return }
         release(quitIfDue: false)   // the old key's release would never be reported
@@ -290,9 +303,11 @@ private var onKey: ((Bool) -> Void)?
         hotKey = nil
         key = code
         let id = EventHotKeyID(signature: OSType(0x484F_4C44), id: 1)   // 'HOLD'
-        keyError = RegisterEventHotKey(UInt32(code), UInt32(cmdKey), id, GetApplicationEventTarget(), 0, &hotKey)
+        // Without the handler a taken ⌘Q would be dead in every app.
+        keyError = handlerError != noErr ? handlerError : RegisterEventHotKey(UInt32(code), UInt32(cmdKey), id, GetApplicationEventTarget(), 0, &hotKey)
         // No window to say it in: the fault goes to stderr (Console, or the terminal it was started from).
-        if keyError != noErr { FileHandle.standardError.write(Data("HoldQ: ⌘Q can’t be used (error \(keyError))\n".utf8)) }
+        if keyError == noErr { saidKeyError = false }
+        else if !saidKeyError { saidKeyError = true; FileHandle.standardError.write(Data("HoldQ: ⌘Q can’t be used (error \(keyError))\n".utf8)) }
     }
 
     func key(down: Bool) {
@@ -305,10 +320,11 @@ private var onKey: ((Bool) -> Void)?
         holding = true
         target = app
         let start = CACurrentMediaTime()
-        hud.show(app, line: "Hold ⌘Q to quit \(app.localizedName ?? "")", start: start)
+        let name = app.localizedName ?? ""
+        hud.show(app, line: isBusy(app.processIdentifier) ? "\(name) is busy. Hold ⌘Q to quit" : "Hold ⌘Q to quit \(name)", start: start)
         // Every display frame (120 Hz on ProMotion): ⌘ still held, and the second is up. Tolerance 0, so the quit
         // comes at most one frame after the ring is drawn full.
-        var last = start, notBefore = start + holdTime
+        var last = start, notBefore = start + holdTime, waited = false
         let t = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -317,7 +333,7 @@ private var onKey: ((Bool) -> Void)?
                 // After a stall of the main thread Q's release may still wait in the queue: 0.1 s for it to arrive. (Asking
                 // the system whether Q is down needs Input Monitoring: without it keyState says no, 13 and 27, 2026-12-17.)
                 let now = CACurrentMediaTime()
-                if now - last > 0.1 { notBefore = max(notBefore, now + 0.1) }
+                if now - last > 0.1, !waited { waited = true; notBefore = max(notBefore, now + 0.1) }   // once a hold: on a Mac slow all along it would never end
                 last = now
                 if now >= notBefore { self.release(quitIfDue: true) }
             }

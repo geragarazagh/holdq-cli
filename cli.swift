@@ -182,7 +182,7 @@ private var hqLogin: SMAppService { SMAppService.agent(plistName: "\(hqID).login
     guiFlags.insert("--dark")
     #endif
     guard let cmd = rest.first else {
-        if named { print(usage); exit(0) }
+        if named || isatty(STDIN_FILENO) != 0 { print(usage); exit(0) }   // the binary of a downloaded image, run in a terminal: no app starts there
         return false
     }
     let tail = Array(rest.dropFirst())
@@ -253,11 +253,12 @@ private var hqLogin: SMAppService { SMAppService.agent(plistName: "\(hqID).login
         guard tail.isEmpty else { hqFail(usage) }
         if !hqRunning() && !(hqLogin.status == .enabled && hqKickstart()) { hqOpen() }
         guard hqWait(10, hqRunning) else { hqFail("HoldQ did not start.") }
-        // Running is not yet holding: the app is asked, as `status` asks it. An older or hung copy says nothing, and so does this.
+        // Running is not yet holding: the app is asked, as `status` asks it.
         var said: [String: Any]?
-        _ = hqWait(5) { said = hqAsk(within: 1); return said != nil }
+        guard hqWait(5, { said = hqAsk(within: 1); return said != nil }) else { hqFail("HoldQ runs but does not answer: \(holdqCliName) stop, then start.") }
         if let error = said?["error"] as? Int, error != 0 { hqFail("HoldQ runs, but macOS refused it ⌘Q (error \(error)): another app may hold it.") }
-        print("running: yes"); exit(0)
+        print("running: yes")
+        print("openAtLogin: \(hqLogin.status == .enabled ? "yes" : "no")"); exit(0)
     case "stop":
         guard tail.isEmpty else { hqFail(usage) }
         hqOthers().forEach { $0.terminate() }

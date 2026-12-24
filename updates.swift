@@ -54,15 +54,19 @@ extension URLSessionConfiguration {
     // holdq-cli repeats its request until it hears a reply; the repeats carry the same id and are one request. Every
     // reply carries the id of the request it answers, so a command hears only its own (two at once, or a stray poster).
     private var lastRequest: String?
+    private var refused: String?
     private var askedID: String?
 
     private func checkAsked(_ id: String) {
-        guard id != lastRequest else { return }
+        guard id != lastRequest, id != refused else { return }
+        // Another command's check is under way: this one is answered, the first keeps its replies.
+        guard updater != nil, updater.canCheckForUpdates else {
+            refused = id
+            return say(updater == nil ? "Updates are off (Sparkle did not start)." : "An update is already being checked or installed; try again in a minute.", "error", to: id)
+        }
         lastRequest = id
         asked = true
         askedID = id
-        guard updater != nil else { return reply("Updates are off (Sparkle did not start).", "error") }
-        guard updater.canCheckForUpdates else { return reply("An update is already being checked or installed; try again in a minute.", "error") }
         updater.checkForUpdates()
     }
 
@@ -70,6 +74,10 @@ extension URLSessionConfiguration {
     private func reply(_ message: String, _ state: String, version: String? = nil) {
         guard asked, let id = askedID else { return }
         if state != "progress" && state != "installing" { asked = false }
+        say(message, state, version: version, to: id)
+    }
+
+    private func say(_ message: String, _ state: String, version: String? = nil, to id: String) {
         var info: [String: String] = ["message": message, "state": state, "id": id]
         if let version { info["version"] = version }
         DistributedNotificationCenter.default().postNotificationName(hqUpdateReply, object: nil, userInfo: info, deliverImmediately: true)
