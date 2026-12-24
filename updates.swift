@@ -25,6 +25,7 @@ extension URLSessionConfiguration {
 @MainActor final class Updates: NSObject, SPUUpdaterDelegate, SPUUserDriver {
     static let shared = Updates()
     private var updater: SPUUpdater!
+    private var off: String?   // why Sparkle did not start
     private var asked = false   // the running check was asked by holdq-cli update, which waits for its replies
     private var found: String?  // the version that check found
 
@@ -34,7 +35,7 @@ extension URLSessionConfiguration {
            let b = class_getClassMethod(c, #selector(URLSessionConfiguration.memoryOnly)) { method_exchangeImplementations(a, b) }
         Self.removeEmptyLeftovers()
         updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
-        do { try updater.start() } catch { FileHandle.standardError.write(Data("HoldQ: updates off: \(error)\n".utf8)) }
+        do { try updater.start() } catch { off = error.localizedDescription; FileHandle.standardError.write(Data("HoldQ: updates off: \(error)\n".utf8)) }
         DistributedNotificationCenter.default().addObserver(forName: hqUpdateRequest, object: nil, queue: .main) { [weak self] n in
             guard let id = n.userInfo?["id"] as? String, !id.isEmpty else { return }   // an anonymous request is not answered
             MainActor.assumeIsolated { self?.checkAsked(id) }
@@ -60,9 +61,9 @@ extension URLSessionConfiguration {
     private func checkAsked(_ id: String) {
         guard id != lastRequest, id != refused else { return }
         // Another command's check is under way: this one is answered, the first keeps its replies.
-        guard updater != nil, updater.canCheckForUpdates else {
+        guard off == nil, !asked, updater.canCheckForUpdates else {
             refused = id
-            return say(updater == nil ? "Updates are off (Sparkle did not start)." : "An update is already being checked or installed; try again in a minute.", "error", to: id)
+            return say(off.map { "Updates are off (Sparkle did not start: \($0))" } ?? "An update is already being checked or installed; try again in a minute.", "error", to: id)
         }
         lastRequest = id
         asked = true
@@ -142,5 +143,5 @@ extension URLSessionConfiguration {
     nonisolated func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool, retryTerminatingApplication: @escaping () -> Void) {}
     nonisolated func showUpdateInstalledAndRelaunched(_ relaunched: Bool) async {}
     nonisolated func showUpdateInFocus() {}
-    nonisolated func dismissUpdateInstallation() {}
+    nonisolated func dismissUpdateInstallation() { MainActor.assumeIsolated { asked = false } }   // the session is over, answered or not
 }
