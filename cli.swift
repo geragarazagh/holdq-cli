@@ -104,14 +104,14 @@ private func holdqAnswersForItself() -> Bool {
 // which key and at what version. A process in the list proves none of that (a failed registration, a hung copy, a bundle
 // replaced under it).
 private let hqPort = "\(hqID).status" as CFString
-private var hqState: (() -> (key: Int, error: OSStatus))?
+private var hqState: (() -> (key: Int, error: OSStatus, held: Bool))?
 
-@MainActor func serveStatus(_ state: @escaping () -> (key: Int, error: OSStatus)) {
+@MainActor func serveStatus(_ state: @escaping () -> (key: Int, error: OSStatus, held: Bool)) {
     hqState = state
     let port = CFMessagePortCreateLocal(nil, hqPort, { _, _, _, _ in
         guard let s = hqState?(),
               let d = try? JSONSerialization.data(withJSONObject: ["version": hqVersion,
-                                                                   "quitKeyCode": s.key, "error": Int(s.error), "holdSeconds": holdTime]) else { return nil }
+                                                                   "quitKeyCode": s.key, "error": Int(s.error), "held": s.held, "holdSeconds": holdTime]) else { return nil }
         return Unmanaged.passRetained(d as CFData)
     }, nil, nil)
     if let port { CFRunLoopAddSource(CFRunLoopGetMain(), CFMessagePortCreateRunLoopSource(nil, port, 0), .commonModes) }
@@ -281,7 +281,7 @@ private var hqLogin: SMAppService { SMAppService.agent(plistName: "\(hqID).login
     let running = app != nil || hqRunning()
     // Asked and not answered is neither: null and "unknown", said on stderr.
     let error = app?["error"] as? Int
-    let active: Bool? = app == nil && running ? nil : error == 0
+    let active: Bool? = app == nil && running ? nil : app?["held"] as? Bool ?? (error == 0)
     if active == nil { FileHandle.standardError.write(Data("HoldQ runs but did not answer within 3 s: hung, or older than 0.3.\n".utf8)) }
     let hold = app?["holdSeconds"] as? Double ?? holdTime
     let code = app?["quitKeyCode"] as? Int ?? quitKeyCode()
@@ -299,7 +299,7 @@ private var hqLogin: SMAppService { SMAppService.agent(plistName: "\(hqID).login
     }
     print("version: \(version)")
     print("running: \(running ? "yes" : "no")")
-    print("active: \(active.map { $0 ? "yes" : "no" } ?? "unknown")")
+    print("active: \(active.map { $0 ? "yes" : "no" } ?? "unknown")\(active == false && error == 0 ? " (a remote desktop or a virtual machine is in front)" : "")")
     if let error, error != 0 { print("error: \(error)") }
     print("holdSeconds: \(active == nil ? "unknown" : "\(hold)")")
     print("quitKeyCode: \(code)")

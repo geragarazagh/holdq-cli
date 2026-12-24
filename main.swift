@@ -269,8 +269,9 @@ private var onKey: ((Bool) -> Void)?
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(layoutChanged),
                                                             name: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
                                                             object: nil, suspensionBehavior: .deliverImmediately)
-        // Another app came to the front during the hold: what was held for the old one quits nothing.
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+        // Another app came to the front during the hold: what was held for the old one quits nothing. Not through the main queue
+        // (posted on the main thread as it is), which an open alert can hold.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil) { [weak self] n in
             let pid = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -279,7 +280,7 @@ private var onKey: ((Bool) -> Void)?
             }
         }
         Updates.shared.start()
-        serveStatus { [weak self] in (self?.key ?? 0, self?.keyError ?? noErr) }
+        serveStatus { [weak self] in (self?.key ?? 0, self?.keyError ?? noErr, self?.hotKey != nil) }
     }
 
     // Opened again (double-click, `open`) while running: there is no window to show, so nothing happens.
@@ -324,7 +325,7 @@ private var onKey: ((Bool) -> Void)?
         hud.show(app, line: isBusy(app.processIdentifier) ? "\(name) is busy. Hold ⌘Q to quit" : "Hold ⌘Q to quit \(name)", start: start)
         // Every display frame (120 Hz on ProMotion): ⌘ still held, and the second is up. Tolerance 0, so the quit
         // comes at most one frame after the ring is drawn full.
-        var last = start, notBefore = start + holdTime, waited = false
+        var last = start, notBefore = start + holdTime, graces = 0
         let t = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -333,7 +334,7 @@ private var onKey: ((Bool) -> Void)?
                 // After a stall of the main thread Q's release may still wait in the queue: 0.1 s for it to arrive. (Asking
                 // the system whether Q is down needs Input Monitoring: without it keyState says no, 13 and 27, 2026-12-17.)
                 let now = CACurrentMediaTime()
-                if now - last > 0.1, !waited { waited = true; notBefore = max(notBefore, now + 0.1) }   // once a hold: on a Mac slow all along it would never end
+                if now - last > 0.1, now + 0.1 > notBefore, graces < 3 { graces += 1; notBefore = now + 0.1 }   // three at most: on a Mac slow all along it would never end
                 last = now
                 if now >= notBefore { self.release(quitIfDue: true) }
             }
