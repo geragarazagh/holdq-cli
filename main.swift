@@ -248,6 +248,7 @@ private var onKey: ((Bool) -> Void)?
     var target: NSRunningApplication?
     var timer: Timer?
     var holding = false
+    private var keyDown = false   // Q is still down since the press macOS told of
     private var handlerError: OSStatus = noErr
     var keyError: OSStatus = noErr   // of the last registration; `holdq-cli status` says it
     private var saidKeyError = false   // once a fault: it is asked for again at every change of app
@@ -288,13 +289,24 @@ private var onKey: ((Bool) -> Void)?
 
     @objc func layoutChanged() { register() }
 
+    private var letGo: Timer?
+
     func register() {
         // In a remote desktop or a virtual machine ⌘Q belongs to the computer on the screen, and a hot key cannot be passed on
         // once taken: while such an app is in front it is let go.
         if isRemoteScreen(NSWorkspace.shared.frontmostApplication?.bundleIdentifier) {
             release(quitIfDue: false)
+            // The hold has just quit the app before it and ⌘Q is still down: let go now, its repeats would reach this app as
+            // plain presses and quit it too. So not before one of the two keys is up.
+            if hotKey != nil, keyDown, CGEventSource.flagsState(.combinedSessionState).contains(.maskCommand) {
+                if letGo == nil {
+                    let t = Timer(timeInterval: 0.02, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.letGo = nil; self?.register() } }
+                    RunLoop.main.add(t, forMode: .common); letGo = t
+                }
+                return
+            }
             if let hotKey { UnregisterEventHotKey(hotKey) }
-            hotKey = nil; keyError = noErr
+            hotKey = nil; keyDown = false; keyError = handlerError
             return
         }
         let code = quitKeyCode()
@@ -312,12 +324,15 @@ private var onKey: ((Bool) -> Void)?
     }
 
     func key(down: Bool) {
+        keyDown = down
         if down { press() } else { release(quitIfDue: false) }
     }
 
     func press() {
         guard !holding else { return }   // a held key may report its press again
-        guard let app = NSWorkspace.shared.frontmostApplication, quits(app) else { return }
+        guard let app = NSWorkspace.shared.frontmostApplication else { return }
+        if isRemoteScreen(app.bundleIdentifier) { register(); return }   // pressed before the news of the change of app came
+        guard quits(app) else { return }
         holding = true
         target = app
         let start = CACurrentMediaTime()
