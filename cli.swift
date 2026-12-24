@@ -252,7 +252,7 @@ private var hqLogin: SMAppService { SMAppService.agent(plistName: "\(hqID).login
     case "start":
         guard tail.isEmpty else { hqFail(usage) }
         if !hqRunning() && !(hqLogin.status == .enabled && hqKickstart()) { hqOpen() }
-        guard hqWait(10, hqRunning) else { hqFail("HoldQ did not start.") }
+        guard hqWait(10, hqRunning) else { hqFail("HoldQ did not start." + (hqLogin.status == .enabled ? " Its login job may be stuck: \(holdqCliName) login off, then login on." : "")) }
         // Running is not yet holding: the app is asked, as `status` asks it.
         var said: [String: Any]?
         guard hqWait(5, { said = hqAsk(within: 1); return said != nil }) else { hqFail("HoldQ runs but does not answer: \(holdqCliName) stop, then start.") }
