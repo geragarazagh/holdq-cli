@@ -313,7 +313,7 @@ private var onKey: ((Bool) -> Void)?
         if hotKey != nil && code == key { return }
         release(quitIfDue: false)   // the old key's release would never be reported
         if let hotKey { UnregisterEventHotKey(hotKey) }
-        hotKey = nil
+        hotKey = nil; keyDown = false
         key = code
         let id = EventHotKeyID(signature: OSType(0x484F_4C44), id: 1)   // 'HOLD'
         // Without the handler a taken ⌘Q would be dead in every app.
