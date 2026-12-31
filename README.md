@@ -2,7 +2,7 @@
 
 # HoldQ CLI
 
-Quit protection for Mac without a window, set from the command line by a person or an agent: ⌘Q quits only when held for a second.
+⌘Q quits only when held for a second.
 
 Apple silicon.
 
